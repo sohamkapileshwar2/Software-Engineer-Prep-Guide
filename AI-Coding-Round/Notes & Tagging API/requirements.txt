@@ -4,4 +4,4 @@ snowflake-id==1.0.2
 
 # Tests
 pytest==9.2.0
-httpx==0.29.0
+httpx2==2.16.2
