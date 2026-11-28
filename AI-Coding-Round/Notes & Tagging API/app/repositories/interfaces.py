@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from contextlib import AbstractContextManager
 
 from app.domain.note import Note
 from app.domain.note_tag import NoteTag
@@ -7,7 +8,15 @@ from app.domain.tag import Tag
 
 class NoteRepository(ABC):
     @abstractmethod
-    def save_note(self, note: Note) -> None: ...
+    def transaction(self) -> AbstractContextManager:
+        """Run the calls made inside the block as one atomic operation."""
+
+    @abstractmethod
+    def insert_note(self, note: Note) -> Note:
+        """Store the note unless another note already has its idempotency key.
+
+        Return the stored note: the given one, or the one that holds the key.
+        """
 
     @abstractmethod
     def get_note(self, external_id: str) -> Note | None: ...

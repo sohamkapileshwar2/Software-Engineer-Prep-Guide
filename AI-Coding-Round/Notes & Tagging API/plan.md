@@ -16,6 +16,7 @@ Based on [Design.MD](./Design.MD).
 - `id DESC` ordering compares external IDs by numeric value, not as text.
 - **Time:** code calls `datetime.now(timezone.utc)` directly. There is no injected clock; tests freeze time with the `time-machine` library.
 - **Tags:** Unicode NFC normalization is out of scope.
+- **Idempotency:** the `Idempotency-Key` header is required on `POST /notes`, not optional.
 - **Customers:** owned by another service. This service stores no customers and trusts that a `customer_id` refers to a real one, so there is no 404 for an unknown customer. The `Customer` entity is kept.
 
 All paths are relative to this project folder.
@@ -97,13 +98,14 @@ Every slice ends with the full test suite passing (`pytest`). Each test is one l
 
 **Scope:** Create a note end to end: schemas, validation, service, storage, errors and idempotency.
 
-**Files touched:** `requirements.txt`, `app/domain/validation.py`, `app/domain/errors.py`, `app/api/errors.py`, `app/api/request_checks.py`, `app/api/schemas.py`, `app/api/notes.py`, `app/services/note_service.py`, `app/repositories/interfaces.py`, `app/repositories/in_memory_note_repository.py`, `app/main.py`, `tests/unit/test_note_validation.py`, `tests/unit/test_tag_normalization.py`, `tests/unit/test_note_service.py`, `tests/integration/test_create_note.py`, `tests/integration/test_request_checks.py`, `tests/integration/test_errors.py`, `tests/integration/test_idempotency.py`
+**Files touched:** `requirements.txt`, `app/domain/validation.py`, `app/domain/errors.py`, `app/api/errors.py`, `app/api/request_checks.py`, `app/api/schemas.py`, `app/api/notes.py`, `app/services/note_service.py`, `app/repositories/interfaces.py`, `app/repositories/in_memory_note_repository.py`, `app/main.py`, `tests/unit/test_note_validation.py`, `tests/unit/test_tag_normalization.py`, `tests/integration/test_create_note.py`, `tests/integration/test_request_checks.py`, `tests/integration/test_errors.py`, `tests/integration/test_idempotency.py`
 
 **Changes, in build order:**
 
 1. Validation (tests first):
    - Note: trim, non-empty, maximum 500 characters, reject null and control characters except newline and tab.
    - Tags: trim, collapse inner whitespace, case-fold, dedupe, reject empty, maximum 30 characters, maximum 100 tags.
+   - Notes and tags: reject unpaired surrogates.
    - Client-supplied IDs (here `customer_id`; later the note ID in the path and `cursor`): a string of digits that fits in a signed 64-bit integer.
 2. Errors: the design's error envelope and status codes, with field names such as `tags[0]` and `details: []` when no field applies. Framework validation errors return 400; unexpected errors return 500 `INTERNAL_ERROR`.
 3. Request checks: non-JSON content type returns 415, body over 64 KB returns 413, malformed JSON returns 400.
@@ -112,12 +114,12 @@ Every slice ends with the full test suite passing (`pytest`). Each test is one l
    - Note creation is atomic: all changes are applied under one lock.
    - Returns 201, `Location: /notes/{id}` and the Note Shape.
 5. Idempotency:
-   - Optional `Idempotency-Key` header; a non-UUID value returns 400.
+   - Required `Idempotency-Key` header; a missing or non-UUID value returns 400.
    - The repository inserts only if the key is unused, in the same locked operation.
    - If the key exists, return that note and create nothing.
 
 **Verify:**
-- `curl -i -X POST localhost:8000/notes -H 'Content-Type: application/json' -d '{"customer_id":"123","author_id":45,"note":"  Hello  ","tags":["First"," hello   WORLD "]}'`
+- `curl -i -X POST localhost:8000/notes -H 'Content-Type: application/json' -H "Idempotency-Key: $(uuidgen)" -d '{"customer_id":"123","author_id":45,"note":"  Hello  ","tags":["First"," hello   WORLD "]}'`
 - Expect 201, note `Hello`, tags `first` and `hello world`, version 1.
 - Send it twice with the same `Idempotency-Key`: both responses have the same `note_id`.
 - Send `Content-Type: text/plain`, a body over 64 KB, and `{bad`: expect 415, 413 and 400.
@@ -137,6 +139,8 @@ Create
 - **T3.8** A valid request returns 201, `Location` and the Note Shape with string IDs, normalized tags, version 1 and the frozen timestamps.
 - **T3.9** Missing `tags` creates a note with `[]`.
 - **T3.10** A wrong field type, `tags: null` or an unknown field returns 400.
+- **T3.21** An unpaired surrogate in a note or tag returns 400 and stores nothing.
+
 Request checks and errors
 - **T3.12** A body of exactly 64 KB passes the size check, and one byte more returns 413.
 - **T3.13** A wrong or missing content type returns 415.
@@ -147,7 +151,7 @@ Request checks and errors
 Idempotency (concurrency test first)
 - **T3.17** Concurrent creates with one key store one note.
 - **T3.18** Repeating a key returns the original note and creates nothing.
-- **T3.19** Two requests without the header create two notes.
+- **T3.19** A request without the header returns 400 and creates nothing.
 - **T3.20** A key that is not a UUID returns 400.
 
 ---
