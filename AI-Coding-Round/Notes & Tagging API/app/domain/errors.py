@@ -21,3 +21,13 @@ class AppError(Exception):
 class InvalidInputError(AppError):
     code = "VALIDATION_ERROR"
     message = "Request validation failed"
+
+
+class NotFoundError(AppError):
+    code = "NOT_FOUND"
+    message = "Resource not found"
+
+
+class VersionConflictError(AppError):
+    code = "VERSION_CONFLICT"
+    message = "The note was changed by another request"

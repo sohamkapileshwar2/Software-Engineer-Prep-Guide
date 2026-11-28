@@ -2,6 +2,7 @@ import threading
 from contextlib import AbstractContextManager
 
 from app.domain.note import Note
+from app.domain.note_order import SortKey, select_page
 from app.domain.note_tag import NoteTag
 from app.domain.tag import Tag
 from app.repositories.interfaces import NoteRepository
@@ -38,6 +39,10 @@ class InMemoryNoteRepository(NoteRepository):
         with self._lock:
             return self._notes.get(external_id)
 
+    def update_note(self, note: Note) -> None:
+        with self._lock:
+            self._notes[note.external_id] = note
+
     def get_or_create_tag(self, tag: Tag) -> Tag:
         with self._lock:
             existing_tag_id = self._tag_ids_by_value.get(tag.value)
@@ -59,6 +64,25 @@ class InMemoryNoteRepository(NoteRepository):
 
             links[note_tag.tag_id] = note_tag
 
+    def remove_note_tags(self, note_id: str) -> None:
+        with self._lock:
+            self._note_tags.pop(note_id, None)
+
     def get_note_tags(self, note_id: str) -> list[Tag]:
         with self._lock:
             return [self._tags[tag_id] for tag_id in self._note_tags.get(note_id, {})]
+
+    def search_customer_notes(
+        self, *, customer_id: str, tags: list[str], start_at: SortKey | None, limit: int
+    ) -> list[Note]:
+        with self._lock:
+            matching = [
+                note
+                for note in self._notes.values()
+                if note.customer_id == customer_id and self._has_all_tags(note.external_id, tags)
+            ]
+            return select_page(matching, start_at, limit)
+
+    def _has_all_tags(self, note_id: str, values: list[str]) -> bool:
+        note_values = {tag.value for tag in self.get_note_tags(note_id)}
+        return note_values.issuperset(values)

@@ -4,7 +4,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from app.domain.errors import AppError, FieldError, InvalidInputError
+from app.domain.errors import (
+    AppError,
+    FieldError,
+    InvalidInputError,
+    NotFoundError,
+    VersionConflictError,
+)
 
 
 class PayloadTooLargeError(AppError):
@@ -19,6 +25,8 @@ class UnsupportedMediaTypeError(AppError):
 
 _STATUS_BY_ERROR: dict[type[AppError], int] = {
     InvalidInputError: 400,
+    NotFoundError: 404,
+    VersionConflictError: 409,
     PayloadTooLargeError: 413,
     UnsupportedMediaTypeError: 415,
 }

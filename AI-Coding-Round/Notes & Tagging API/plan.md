@@ -160,7 +160,7 @@ Idempotency (concurrency test first)
 
 **Scope:** Read one note, and replace its tags with optimistic locking. Reuses validation, errors and request checks from Slice 3.
 
-**Files touched:** `app/domain/errors.py`, `app/api/errors.py`, `app/api/schemas.py`, `app/api/notes.py`, `app/services/note_service.py`, `app/repositories/interfaces.py`, `app/repositories/in_memory_note_repository.py`, `tests/integration/test_get_note.py`, `tests/integration/test_update_tags.py`
+**Files touched:** `app/domain/errors.py`, `app/api/errors.py`, `app/api/schemas.py`, `app/api/notes.py`, `app/services/note_service.py`, `app/repositories/interfaces.py`, `app/repositories/in_memory_note_repository.py`, `tests/integration/test_get_note.py`, `tests/integration/test_update_tags.py`, `tests/integration/test_errors.py`
 
 **Changes, in build order:**
 
@@ -197,16 +197,16 @@ Update (concurrency test first)
 
 **Scope:** Search by customer and tags, with pagination, including the search index that stands in for Elasticsearch.
 
-**Files touched:** `app/api/search.py`, `app/api/schemas.py`, `app/services/search_service.py`, `app/services/note_service.py`, `app/repositories/interfaces.py`, `app/repositories/in_memory_note_repository.py`, `app/repositories/in_memory_search_index.py`, `app/main.py`, `tests/unit/test_search_index.py`, `tests/unit/test_search_routing.py`, `tests/integration/test_search_customer.py`, `tests/integration/test_search_customer_tags.py`, `tests/integration/test_search_global.py`
+**Files touched:** `app/domain/note_with_tags.py`, `app/domain/note_order.py`, `app/domain/validation.py`, `app/api/search.py`, `app/api/schemas.py`, `app/services/search_service.py`, `app/services/note_service.py`, `app/repositories/interfaces.py`, `app/repositories/in_memory_note_repository.py`, `app/repositories/in_memory_search_index.py`, `app/main.py`, `tests/unit/test_search_index.py`, `tests/unit/test_search_routing.py`, `tests/integration/test_search_customer.py`, `tests/integration/test_search_customer_tags.py`, `tests/integration/test_search_global.py`, `tests/search_helpers.py`
 
 **Changes, in build order:**
 
 1. Customer search, served from the note repository:
-   - `limit` default 10, maximum 100. Invalid `limit` or `cursor` returns 400.
+   - `limit` default 10, from 1 to 100. Invalid `limit` or `cursor` returns 400, including a `cursor` that matches no note.
    - Sort `created_at DESC, external_id DESC` (numeric); inclusive cursor. The sort key is defined once and reused by the search index.
    - Fetch `limit + 1` to set `has_more` and `next_cursor`.
 2. Tag filter:
-   - Repeated `tag` parameters, maximum 50, normalized like writes.
+   - Repeated `tag` parameters, normalized like writes. Maximum 50 after deduplication; an empty tag returns 400.
    - A note must have all searched tags. Returned notes include all their tags.
 3. Search index:
    - Interface to save a note, and to search by tags with cursor and limit, with an in-memory implementation.

@@ -2,7 +2,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.errors import PayloadTooLargeError, UnsupportedMediaTypeError
-from app.domain.errors import FieldError, InvalidInputError
+from app.domain.errors import (
+    FieldError,
+    InvalidInputError,
+    NotFoundError,
+    VersionConflictError,
+)
 from app.main import create_app
 
 
@@ -25,6 +30,8 @@ def test_each_error_returns_its_status_code_and_envelope() -> None:
             "VALIDATION_ERROR",
             [{"field": "tags[0]", "message": "Tag must not be empty"}],
         ),
+        (NotFoundError(), 404, "NOT_FOUND", []),
+        (VersionConflictError(), 409, "VERSION_CONFLICT", []),
         (PayloadTooLargeError(), 413, "PAYLOAD_TOO_LARGE", []),
         (UnsupportedMediaTypeError(), 415, "UNSUPPORTED_MEDIA_TYPE", []),
     ]

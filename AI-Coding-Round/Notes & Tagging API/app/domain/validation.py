@@ -12,10 +12,14 @@ from app.domain.errors import FieldError
 MAX_NOTE_LENGTH = 500
 MAX_TAG_LENGTH = 30
 MAX_TAGS = 100
+MAX_SEARCH_TAGS = 50
+DEFAULT_LIMIT = 10
+MAX_LIMIT = 100
 MAX_ID = 2**63 - 1
 
 _ALLOWED_CONTROL_CHARACTERS = {"\n", "\t"}
 _ID_PATTERN = re.compile(r"[0-9]{1,19}")
+_LIMIT_PATTERN = re.compile(r"[0-9]{1,3}")
 _UUID_PATTERN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
@@ -40,26 +44,42 @@ def normalize_tag(raw: str) -> str:
     return " ".join(raw.split()).casefold()
 
 
-def validate_tags(raw_tags: list[str]) -> tuple[list[str], list[FieldError]]:
+def validate_tags(
+    raw_tags: list[str], *, field: str = "tags", max_count: int = MAX_TAGS
+) -> tuple[list[str], list[FieldError]]:
     """Return the normalized, deduplicated tags and any problems with them."""
     tags: dict[str, None] = {}  # keeps first-seen order
     errors = []
     for index, raw in enumerate(raw_tags):
         tag = normalize_tag(raw)
         if not tag:
-            errors.append(FieldError(f"tags[{index}]", "Tag must not be empty"))
+            errors.append(FieldError(f"{field}[{index}]", "Tag must not be empty"))
         elif len(tag) > MAX_TAG_LENGTH:
             message = f"Tag must be at most {MAX_TAG_LENGTH} characters"
-            errors.append(FieldError(f"tags[{index}]", message))
+            errors.append(FieldError(f"{field}[{index}]", message))
         elif _has_unpaired_surrogate(tag):
             message = "Tag must not contain unpaired surrogates"
-            errors.append(FieldError(f"tags[{index}]", message))
+            errors.append(FieldError(f"{field}[{index}]", message))
         else:
             tags[tag] = None
 
-    if len(tags) > MAX_TAGS:
-        errors.append(FieldError("tags", f"At most {MAX_TAGS} tags are allowed"))
+    if len(tags) > max_count:
+        errors.append(FieldError(field, f"At most {max_count} tags are allowed"))
     return list(tags), errors
+
+
+def validate_search_tags(raw_tags: list[str]) -> tuple[list[str], list[FieldError]]:
+    """Search tags follow the same rules as note tags, under the `tag` parameter."""
+    return validate_tags(raw_tags, field="tag", max_count=MAX_SEARCH_TAGS)
+
+
+def validate_limit(raw: str | None) -> tuple[int, list[FieldError]]:
+    if raw is None:
+        return DEFAULT_LIMIT, []
+    if _LIMIT_PATTERN.fullmatch(raw) and 1 <= int(raw) <= MAX_LIMIT:
+        return int(raw), []
+    message = f"Must be a whole number from 1 to {MAX_LIMIT}"
+    return DEFAULT_LIMIT, [FieldError("limit", message)]
 
 
 def validate_id(field: str, value: str) -> list[FieldError]:

@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, Request, Response
 
 from app.api.request_checks import CheckedBodyRoute
-from app.api.schemas import CreateNoteRequest, NoteResponse
+from app.api.schemas import CreateNoteRequest, NoteResponse, UpdateTagsRequest
 from app.services.note_service import NoteService
 
 router = APIRouter(route_class=CheckedBodyRoute)
@@ -28,4 +28,22 @@ def create_note(
         idempotency_key=idempotency_key,
     )
     response.headers["Location"] = f"/notes/{result.note.external_id}"
+    return NoteResponse.from_note(result)
+
+
+@router.get("/notes/{note_id}")
+def get_note(
+    note_id: str,
+    service: Annotated[NoteService, Depends(get_note_service)],
+) -> NoteResponse:
+    return NoteResponse.from_note(service.get_note(note_id))
+
+
+@router.patch("/notes/{note_id}")
+def update_tags(
+    note_id: str,
+    body: UpdateTagsRequest,
+    service: Annotated[NoteService, Depends(get_note_service)],
+) -> NoteResponse:
+    result = service.update_tags(note_id=note_id, tags=body.tags, version=body.version)
     return NoteResponse.from_note(result)
