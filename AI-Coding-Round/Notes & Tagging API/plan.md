@@ -16,6 +16,7 @@ Based on [Design.MD](./Design.MD).
 - `id DESC` ordering compares external IDs by numeric value, not as text.
 - **Time:** code calls `datetime.now(timezone.utc)` directly. There is no injected clock; tests freeze time with the `time-machine` library.
 - **Tags:** Unicode NFC normalization is out of scope.
+- **Customers:** owned by another service. This service stores no customers and trusts that a `customer_id` refers to a real one, so there is no 404 for an unknown customer. The `Customer` entity is kept.
 
 All paths are relative to this project folder.
 
@@ -72,24 +73,22 @@ Every slice ends with the full test suite passing (`pytest`). Each test is one l
 
 **Scope:** Domain models, ID generation and storage. No new endpoints.
 
-**Files touched:** `requirements.txt`, `app/domain/entities.py`, `app/id_generator.py`, `app/repositories/interfaces.py`, `app/repositories/in_memory_note_repository.py`, `app/main.py`, `tests/unit/test_id_generator.py`, `tests/unit/test_in_memory_repository.py`
+**Files touched:** `requirements.txt`, `app/domain/entity.py`, `app/domain/customer.py`, `app/domain/note.py`, `app/domain/tag.py`, `app/domain/note_tag.py`, `app/id_generator.py`, `app/repositories/interfaces.py`, `app/repositories/in_memory_note_repository.py`, `app/main.py`, `tests/unit/test_id_generator.py`, `tests/unit/test_in_memory_repository.py`
 
 **Changes:**
-- Entities, each with `external_id`, `created_at` and `last_modified_at`:
+- One file per entity. Each imports only the shared `Entity` base, which holds `external_id`, `created_at` and `last_modified_at`:
   - `Customer`: `first_name`, `last_name`, `email`
   - `Note`: `customer_id`, `author_id`, `note`, `version`, `idempotency_key`
   - `Tag`: `value`
   - `NoteTag`: `note_id`, `tag_id`, `customer_id` (the three IDs are external IDs)
 - ID generator interface returning string IDs, with a Snowflake implementation and a test double.
 - Use a Snowflake library. Before adding it, check thread safety, behaviour when the clock moves backwards, and sequence exhaustion within one millisecond. One configured worker ID.
-- Repository interface and in-memory implementation with basic storage: customers, notes, tags and note-tag links.
+- Repository interface and in-memory implementation with basic storage: notes, tags and note-tag links.
 - A tag value is stored once and shared; a note cannot hold the same tag twice.
 **Verify:** `pytest tests/unit -v`
 
 **Tests:**
-- **T2.1** Concurrent ID generation yields unique strings of digits.
-- **T2.2** A saved customer is found by external ID, and an unknown ID is not.
-- **T2.3** A tag value used by two notes is stored once.
+- **T2.1** Concurrent ID generation yields unique strings of digits.- **T2.3** A tag value used by two notes is stored once.
 - **T2.4** A note cannot hold the same tag twice.
 
 ---
@@ -110,7 +109,6 @@ Every slice ends with the full test suite passing (`pytest`). Each test is one l
 3. Request checks: non-JSON content type returns 415, body over 64 KB returns 413, malformed JSON returns 400.
 4. Endpoint:
    - Strict request schema: string `customer_id`, integer `author_id`, string tags, missing `tags` means `[]`, `tags: null` and unknown fields rejected.
-   - Unknown customer returns 404.
    - Note creation is atomic: all changes are applied under one lock.
    - Returns 201, `Location: /notes/{id}` and the Note Shape.
 5. Idempotency:
@@ -139,8 +137,6 @@ Create
 - **T3.8** A valid request returns 201, `Location` and the Note Shape with string IDs, normalized tags, version 1 and the frozen timestamps.
 - **T3.9** Missing `tags` creates a note with `[]`.
 - **T3.10** A wrong field type, `tags: null` or an unknown field returns 400.
-- **T3.11** An unknown customer returns 404 and stores nothing.
-
 Request checks and errors
 - **T3.12** A body of exactly 64 KB passes the size check, and one byte more returns 413.
 - **T3.13** A wrong or missing content type returns 415.
@@ -203,7 +199,6 @@ Update (concurrency test first)
 
 1. Customer search, served from the note repository:
    - `limit` default 10, maximum 100. Invalid `limit` or `cursor` returns 400.
-   - Unknown customer returns 404.
    - Sort `created_at DESC, external_id DESC` (numeric); inclusive cursor. The sort key is defined once and reused by the search index.
    - Fetch `limit + 1` to set `has_more` and `next_cursor`.
 2. Tag filter:
@@ -231,8 +226,6 @@ Customer search
 - **T5.3** Notes with identical `created_at` and different ID lengths page in numeric ID order without gaps or repeats.
 - **T5.4** A note created while paging does not appear in later pages.
 - **T5.5** An invalid `limit` or `cursor` returns 400.
-- **T5.6** An unknown customer returns 404.
-
 Tag filter (all-match test first)
 - **T5.7** A note with only some of the searched tags is excluded.
 - **T5.8** Case and whitespace variants of a search tag match.
