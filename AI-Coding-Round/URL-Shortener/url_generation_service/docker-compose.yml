@@ -1,0 +1,63 @@
+name: url-generation-service
+
+# Settings shared by the three nodes of the local cluster.
+x-cassandra: &cassandra
+  image: cassandra:5.0
+
+x-cassandra-environment: &cassandra-environment
+  MAX_HEAP_SIZE: 512M
+  HEAP_NEWSIZE: 128M
+  CASSANDRA_SEEDS: cassandra-1
+  # Address the nodes report to clients. The app connects from the host, so each
+  # node uses its own port, the same inside and outside Docker.
+  CASSANDRA_BROADCAST_RPC_ADDRESS: 127.0.0.1
+
+x-cassandra-healthcheck: &cassandra-healthcheck
+  interval: 10s
+  timeout: 10s
+  retries: 30
+  start_period: 30s
+
+services:
+  cassandra-1:
+    <<: *cassandra
+    environment:
+      <<: *cassandra-environment
+      JVM_EXTRA_OPTS: -Dcassandra.native_transport_port=9042
+      CQLSH_PORT: "9042"
+    ports:
+      - "127.0.0.1:9042:9042"
+    healthcheck:
+      <<: *cassandra-healthcheck
+      test: ["CMD", "cqlsh", "-e", "DESCRIBE KEYSPACES"]
+
+  cassandra-2:
+    <<: *cassandra
+    environment:
+      <<: *cassandra-environment
+      JVM_EXTRA_OPTS: -Dcassandra.native_transport_port=9043
+      CQLSH_PORT: "9043"
+    ports:
+      - "127.0.0.1:9043:9043"
+    healthcheck:
+      <<: *cassandra-healthcheck
+      test: ["CMD", "cqlsh", "-e", "DESCRIBE KEYSPACES"]
+    # Nodes join the cluster one at a time.
+    depends_on:
+      cassandra-1:
+        condition: service_healthy
+
+  cassandra-3:
+    <<: *cassandra
+    environment:
+      <<: *cassandra-environment
+      JVM_EXTRA_OPTS: -Dcassandra.native_transport_port=9044
+      CQLSH_PORT: "9044"
+    ports:
+      - "127.0.0.1:9044:9044"
+    healthcheck:
+      <<: *cassandra-healthcheck
+      test: ["CMD", "cqlsh", "-e", "DESCRIBE KEYSPACES"]
+    depends_on:
+      cassandra-2:
+        condition: service_healthy

@@ -1,0 +1,16 @@
+name: key-service
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres  # local development only
+      POSTGRES_DB: key_service
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "key_service"]
+      interval: 5s
+      timeout: 5s
+      retries: 20

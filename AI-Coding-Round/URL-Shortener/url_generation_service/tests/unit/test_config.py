@@ -1,0 +1,72 @@
+import pytest
+
+from app.config import ConfigError, load_api_settings, load_worker_settings
+from app.main import create_app
+
+
+def test_t1_2_api_settings_load_defaults():
+    settings = load_api_settings({"SNOWFLAKE_NODE_ID": "7"})
+
+    assert settings.base_url == "http://localhost:8000"
+    assert settings.cassandra_hosts == ("127.0.0.1",)
+    assert settings.cassandra_keyspace == "url_shortener"
+    assert settings.cassandra_replication_factor == 2
+    assert settings.snowflake_node_id == 7
+
+
+def test_t1_2_api_settings_load_environment_overrides():
+    settings = load_api_settings(
+        {
+            "BASE_URL": "https://sho.rt",
+            "CASSANDRA_HOSTS": "10.0.0.1, 10.0.0.2",
+            "CASSANDRA_KEYSPACE": "other",
+            "CASSANDRA_REPLICATION_FACTOR": "3",
+            "SNOWFLAKE_NODE_ID": "12",
+        }
+    )
+
+    assert settings.base_url == "https://sho.rt"
+    assert settings.cassandra_hosts == ("10.0.0.1", "10.0.0.2")
+    assert settings.cassandra_keyspace == "other"
+    assert settings.cassandra_replication_factor == 3
+    assert settings.snowflake_node_id == 12
+
+
+def test_t1_2_worker_settings_load_defaults_and_overrides():
+    assert load_worker_settings({}).heartbeat_seconds == 5
+    assert load_worker_settings({"WORKER_HEARTBEAT_SECONDS": "0.5"}).heartbeat_seconds == 0.5
+
+
+@pytest.mark.parametrize("node_id", ["0", "1023"])
+def test_t1_3_node_id_limits_are_accepted(node_id):
+    assert load_api_settings({"SNOWFLAKE_NODE_ID": node_id}).snowflake_node_id == int(node_id)
+
+
+@pytest.mark.parametrize("env", [{}, *({"SNOWFLAKE_NODE_ID": v} for v in ["", "-1", "1024", "abc", "1.5"])])
+def test_t1_3_missing_or_invalid_node_id_is_rejected(env):
+    with pytest.raises(ConfigError, match="SNOWFLAKE_NODE_ID"):
+        load_api_settings(env)
+
+
+def test_t1_3_app_fails_at_startup_without_node_id(monkeypatch):
+    monkeypatch.delenv("SNOWFLAKE_NODE_ID", raising=False)
+
+    with pytest.raises(ConfigError, match="SNOWFLAKE_NODE_ID"):
+        create_app()
+
+
+@pytest.mark.parametrize("interval", ["0", "-1", "", "abc", "nan", "inf"])
+def test_t1_10_invalid_heartbeat_interval_is_rejected(interval):
+    with pytest.raises(ConfigError, match="WORKER_HEARTBEAT_SECONDS"):
+        load_worker_settings({"WORKER_HEARTBEAT_SECONDS": interval})
+
+
+def test_t1_11_num_workers_defaults_to_two_and_accepts_overrides():
+    assert load_worker_settings({}).num_workers == 2
+    assert load_worker_settings({"NUM_WORKERS": "4"}).num_workers == 4
+
+
+@pytest.mark.parametrize("num_workers", ["0", "-1", "", "abc", "1.5"])
+def test_t1_11_invalid_num_workers_is_rejected(num_workers):
+    with pytest.raises(ConfigError, match="NUM_WORKERS"):
+        load_worker_settings({"NUM_WORKERS": num_workers})
