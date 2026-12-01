@@ -6,15 +6,25 @@ not need settings that only the API uses.
 
 import math
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
 MAX_SNOWFLAKE_NODE_ID = 1023  # Snowflake IDs reserve 10 bits for the node ID.
 DEFAULT_HEARTBEAT_SECONDS = 5.0
+# The keyspace name is written into schema statements, so only plain names pass.
+KEYSPACE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,47}")
 
 
 class ConfigError(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class CassandraSettings:
+    cassandra_hosts: tuple[str, ...]
+    cassandra_keyspace: str
+    cassandra_replication_factor: int
 
 
 @dataclass(frozen=True)
@@ -33,13 +43,22 @@ class WorkerSettings:
 
 
 def load_api_settings(env: Mapping[str, str] = os.environ) -> ApiSettings:
-    hosts = env.get("CASSANDRA_HOSTS", "127.0.0.1").split(",")
+    cassandra = load_cassandra_settings(env)
     return ApiSettings(
         base_url=env.get("BASE_URL", "http://localhost:8000"),
-        cassandra_hosts=tuple(host.strip() for host in hosts if host.strip()),
-        cassandra_keyspace=env.get("CASSANDRA_KEYSPACE", "url_shortener"),
-        cassandra_replication_factor=_replication_factor(env),
+        cassandra_hosts=cassandra.cassandra_hosts,
+        cassandra_keyspace=cassandra.cassandra_keyspace,
+        cassandra_replication_factor=cassandra.cassandra_replication_factor,
         snowflake_node_id=_snowflake_node_id(env),
+    )
+
+
+def load_cassandra_settings(env: Mapping[str, str] = os.environ) -> CassandraSettings:
+    hosts = env.get("CASSANDRA_HOSTS", "127.0.0.1").split(",")
+    return CassandraSettings(
+        cassandra_hosts=tuple(host.strip() for host in hosts if host.strip()),
+        cassandra_keyspace=_keyspace(env),
+        cassandra_replication_factor=_replication_factor(env),
     )
 
 
@@ -48,6 +67,15 @@ def load_worker_settings(env: Mapping[str, str] = os.environ) -> WorkerSettings:
         heartbeat_seconds=_heartbeat_seconds(env),
         num_workers=_num_workers(env),
     )
+
+
+def _keyspace(env: Mapping[str, str]) -> str:
+    value = env.get("CASSANDRA_KEYSPACE", "url_shortener")
+    if not KEYSPACE_NAME.fullmatch(value):
+        raise ConfigError(
+            "CASSANDRA_KEYSPACE must start with a letter and have up to 48 letters, digits or underscores"
+        )
+    return value
 
 
 def _replication_factor(env: Mapping[str, str]) -> int:

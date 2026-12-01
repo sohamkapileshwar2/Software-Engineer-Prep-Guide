@@ -1,6 +1,11 @@
 import pytest
 
-from app.config import ConfigError, load_api_settings, load_worker_settings
+from app.config import (
+    ConfigError,
+    load_api_settings,
+    load_cassandra_settings,
+    load_worker_settings,
+)
 from app.main import create_app
 
 
@@ -70,3 +75,17 @@ def test_t1_11_num_workers_defaults_to_two_and_accepts_overrides():
 def test_t1_11_invalid_num_workers_is_rejected(num_workers):
     with pytest.raises(ConfigError, match="NUM_WORKERS"):
         load_worker_settings({"NUM_WORKERS": num_workers})
+
+
+def test_t2_14_cassandra_settings_load_without_node_id():
+    settings = load_cassandra_settings({"CASSANDRA_KEYSPACE": "other_1"})
+
+    assert settings.cassandra_hosts == ("127.0.0.1",)
+    assert settings.cassandra_keyspace == "other_1"
+    assert settings.cassandra_replication_factor == 2
+
+
+@pytest.mark.parametrize("keyspace", ["", "1abc", "a-b", "a b", "a;DROP", "a" * 49])
+def test_t2_14_invalid_keyspace_name_is_rejected(keyspace):
+    with pytest.raises(ConfigError, match="CASSANDRA_KEYSPACE"):
+        load_cassandra_settings({"CASSANDRA_KEYSPACE": keyspace})

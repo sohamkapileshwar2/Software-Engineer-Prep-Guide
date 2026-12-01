@@ -14,8 +14,10 @@ Based on [Design.MD](./Design.MD).
 
 - The apps are fully isolated. Each has its own dependencies, virtual environment, configuration, schema, `docker-compose.yml` and tests.
 - No code is shared or imported between them. The only link is `POST /key` over HTTP.
-- No test in one app needs the other app running. `url_generation_service` tests use a fake key client.
-- Layering in each app: handler → service → repository interface. Clock, ID generator, key client, cache and event publisher are injected.
+- No test in one app needs the other app running. `url_generation_service` tests use a stub key client.
+- Layering in each app: handler → service → repository interface. ID generator, key client, cache and event publisher are injected.
+- There is no clock module. Code calls `datetime.now(timezone.utc)` directly. Where behaviour depends on elapsed time (Slice 5), `time.monotonic` is a constructor argument.
+- There are no in-memory repositories. Unit tests use stubs built by factories in each app's `tests/factories.py`, added in the slice that first needs them.
 - Custom alias, expiry and the idempotency key are not built.
 - The API Gateway is not built. `url_generation_service` trusts the `X-User-Id` header.
 - Dependencies are added, with pinned versions, in the first slice that needs them.
@@ -68,16 +70,17 @@ All paths are relative to this project folder.
 url_generation_service/
   requirements.txt  pytest.ini  docker-compose.yml  .gitignore
   app/
-    main.py  config.py  clock.py  id_generator.py
+    main.py  config.py  id_generator.py  errors.py
     api/            handlers, request/response schemas, error mapping
     services/       business rules
-    domain/         entities, validation, errors
-    repositories/   interfaces, Cassandra and in-memory implementations
+    domain/         entities, validation
+    repositories/   interfaces, Cassandra implementations
     clients/        key service client, cache, event publisher
     workers/        click worker
     jobs/           schema setup
   db/schema.cql
   tests/
+    factories.py    stubs and builders for unit tests
     unit/           no external services
     integration/    needs this app's docker-compose services
 
@@ -86,12 +89,13 @@ key_service/
   app/
     main.py  config.py
     api/            handlers, response schemas, error mapping
-    services/       batch claiming and hand-out
+    services/       key buffer: batch claiming and hand-out
     domain/         key entity and generation, errors
-    repositories/   interface, Postgres and in-memory implementations
+    repositories/   interface, Postgres implementation
     jobs/           schema setup, key population, cleanup
   db/schema.sql
   tests/
+    factories.py
     unit/
     integration/
 ```
@@ -191,13 +195,15 @@ key_service/
 
 ### `key_service`
 
-**Files touched:** `db/schema.sql`, `app/jobs/apply_schema.py`, `app/domain/key.py`, `app/repositories/interfaces.py`, `app/repositories/postgres_key_repository.py`, `app/repositories/in_memory_key_repository.py`, `tests/integration/test_key_repository.py`
+**Files touched:** `db/schema.sql`, `app/jobs/apply_schema.py`, `app/domain/key.py`, `app/repositories/interfaces.py`, `app/repositories/postgres_key_repository.py`, `tests/conftest.py`, `tests/integration/test_key_repository.py`
 
 **Changes, in build order:**
 
 1. Entity: `Key`.
 2. Schema file and setup script, safe to run twice.
-3. Key repository, with a Postgres and an in-memory implementation: add keys with `ON CONFLICT DO NOTHING`, claim a batch with `FOR UPDATE SKIP LOCKED`, delete used keys.
+3. Key repository, an interface and a Postgres implementation: add keys with `ON CONFLICT DO NOTHING`, claim a batch with `FOR UPDATE SKIP LOCKED`, delete used keys.
+   - The claim picks rows in a materialized CTE, so one claim never updates more rows than the batch size.
+4. Integration tests create and use a separate `key_service_test` database.
 
 **Verify:**
 - `python -m app.jobs.apply_schema`, run twice.
@@ -207,26 +213,29 @@ key_service/
 **Tests** (concurrency test first):
 - **T2.9** Concurrent claims against Postgres never return the same key.
 - **T2.10** Adding a key twice stores it once, and does not reset a used key.
-- **T2.11** A claimed key is not returned again, and an empty pool returns an empty batch.
+- **T2.11** A claim returns at most the batch size, a claimed key is not returned again, and an empty pool returns an empty batch.
 - **T2.12** A claim marks its rows as used and keeps them.
 - **T2.13** Cleanup deletes used keys only.
 
 ### `url_generation_service`
 
-**Files touched:** `requirements.txt`, `db/schema.cql`, `app/jobs/apply_schema.py`, `app/domain/url.py`, `app/domain/usage.py`, `app/clock.py`, `app/id_generator.py`, `app/repositories/interfaces.py`, `app/repositories/cassandra_url_repository.py`, `app/repositories/cassandra_click_repository.py`, `app/repositories/in_memory.py`, `tests/unit/test_id_generator.py`, `tests/integration/test_url_repository.py`, `tests/integration/test_click_repository.py`
+**Files touched:** `requirements.txt`, `db/schema.cql`, `app/config.py`, `app/jobs/apply_schema.py`, `app/domain/url.py`, `app/errors.py`, `app/id_generator.py`, `app/repositories/interfaces.py`, `app/repositories/cassandra_session.py`, `app/repositories/cassandra_url_repository.py`, `app/repositories/cassandra_click_repository.py`, `tests/conftest.py`, `tests/unit/test_config.py`, `tests/unit/test_id_generator.py`, `tests/unit/test_url_repository_errors.py`, `tests/integration/test_url_repository.py`, `tests/integration/test_click_repository.py`
 
 **Changes, in build order:**
 
-1. Entities: `Url` and `Usage`.
+1. Entity: `Url`. A click count is a plain integer.
 2. Schema file and setup script, safe to run twice.
+   - The script needs only the Cassandra settings, not `SNOWFLAKE_NODE_ID`.
+   - The keyspace uses `NetworkTopologyStrategy` in `datacenter1`, and the session routes to that local datacenter.
 3. Snowflake ID generator using the `snowflake-id` library (41 bits of timestamp, 10 bits of node ID, 12 bits of sequence), behind an interface:
    - The library is not thread safe, so the wrapper adds a lock.
    - The library returns no ID when the sequence runs out or the clock moves backwards. The wrapper waits and tries again, with an injected sleep.
    - The library reads the system clock directly, so tests control time by patching it.
    - A custom epoch is fixed in code. Changing it later can repeat IDs.
-4. Repositories, each with a Cassandra and an in-memory implementation. Writes use `LOCAL_QUORUM`. With replication factor 2 this needs both replicas, so a write fails while either one is down.
-   - URL: insert if the code is unused (reports whether it was applied), find by code.
+4. Repositories, each an interface and a Cassandra implementation. Reads use `LOCAL_ONE`. Writes use `LOCAL_QUORUM`, and the conditional insert uses `LOCAL_SERIAL`. With replication factor 2 this needs both replicas, so a write fails while either one is down.
+   - URL: insert if the code is unused (reports whether it was applied), find by code. A timed out or unconfirmed insert raises `WriteOutcomeUnknown`. The driver does not retry either write. `created_at` is returned in UTC. Cassandra keeps milliseconds only.
    - Click: add a delta, read a count (0 if there is no row).
+5. Integration tests drop and recreate a separate `url_shortener_test` keyspace.
 
 **Verify:**
 - `python -m app.jobs.apply_schema`, run twice.
@@ -242,12 +251,18 @@ ID generator
 - **T2.4** A clock moving backwards waits and never repeats an ID.
 
 URL repository (concurrency test first)
-- **T2.5** Concurrent inserts of one code apply exactly once.
+- **T2.5** Concurrent inserts of one code apply at most once, and exactly once when no outcome is unknown.
 - **T2.6** A rejected insert leaves the original row unchanged.
 - **T2.7** Find returns the stored fields, and nothing for an unknown code.
 
 Click repository
 - **T2.8** Two deltas for one URL add up, and an unknown URL reads 0.
+
+Settings
+- **T2.14** Cassandra settings load without `SNOWFLAKE_NODE_ID`, and an invalid keyspace name fails.
+
+Unconfirmed writes
+- **T2.15** An unconfirmed insert raises `WriteOutcomeUnknown`, other errors are unchanged, and the driver does not retry the insert.
 
 ---
 
@@ -257,13 +272,13 @@ Click repository
 
 ### `key_service`
 
-**Files touched:** `app/jobs/populate_keys.py`, `app/jobs/cleanup_keys.py`, `app/domain/key.py`, `app/domain/errors.py`, `app/services/key_service.py`, `app/api/keys.py`, `app/api/schemas.py`, `app/api/errors.py`, `app/main.py`, `tests/unit/test_key_generation.py`, `tests/unit/test_key_service.py`, `tests/integration/test_key_api.py`
+**Files touched:** `app/jobs/populate_keys.py`, `app/jobs/cleanup_keys.py`, `app/domain/key.py`, `app/domain/errors.py`, `app/services/key_buffer.py`, `app/api/keys.py`, `app/api/schemas.py`, `app/api/errors.py`, `app/main.py`, `tests/factories.py`, `tests/unit/test_key_generation.py`, `tests/unit/test_key_buffer.py`, `tests/integration/test_key_api.py`
 
 **Changes, in build order:**
 
 1. Population job: generates 10,000 random 7 character base62 keys per run with `secrets`, and inserts them with `ON CONFLICT DO NOTHING`. Scheduling is left to cron.
 2. Cleanup job: deletes used keys. Scheduling is left to cron.
-3. Key hand-out:
+3. Key hand-out, in `KeyBuffer`:
    - Claims 500 keys at a time in one transaction, marking them as used.
    - Holds the batch in memory and hands out each key once, under a lock.
    - Claims a new batch when the current one runs low.
@@ -287,7 +302,7 @@ Click repository
 
 ### `url_generation_service`
 
-**Files touched:** `requirements.txt`, `app/config.py`, `app/clients/key_client.py`, `app/domain/validation.py`, `app/domain/errors.py`, `app/api/errors.py`, `app/api/schemas.py`, `app/api/urls.py`, `app/services/url_service.py`, `app/main.py`, `tests/unit/test_url_validation.py`, `tests/unit/test_url_service.py`, `tests/unit/test_key_client.py`, `tests/integration/test_create_url.py`
+**Files touched:** `requirements.txt`, `app/config.py`, `app/clients/key_client.py`, `app/domain/validation.py`, `app/errors.py`, `app/api/errors.py`, `app/api/schemas.py`, `app/api/urls.py`, `app/services/url_service.py`, `app/main.py`, `tests/factories.py`, `tests/unit/test_url_validation.py`, `tests/unit/test_url_service.py`, `tests/unit/test_key_client.py`, `tests/integration/test_create_url.py`
 
 **Changes, in build order:**
 
@@ -297,6 +312,7 @@ Click repository
 4. Create endpoint:
    - Reads `X-User-Id` and `longUrl`. Unknown fields are rejected.
    - Gets a key, generates `externalId`, inserts with `IF NOT EXISTS`.
+   - `createdAt` is `datetime.now(timezone.utc)` truncated to milliseconds, so the response matches the stored row.
    - Code already exists: get another key, up to 3 retries, then 503.
    - Any other insert failure, including a timeout: discard the key and return 503.
    - Key service timeout or error: 503.
@@ -337,7 +353,7 @@ Create
 
 **Scope:** Redirect with read-aside caching and protection for the database. No click tracking yet.
 
-**Files touched:** `requirements.txt`, `docker-compose.yml`, `app/config.py`, `app/clients/cache.py`, `app/services/redirect_service.py`, `app/api/redirect.py`, `app/api/errors.py`, `app/main.py`, `tests/unit/test_redirect_service.py`, `tests/integration/test_redirect.py`, `tests/integration/test_redis_cache.py`
+**Files touched:** `requirements.txt`, `docker-compose.yml`, `app/config.py`, `app/clients/cache.py`, `app/services/redirect_service.py`, `app/api/redirect.py`, `app/api/errors.py`, `app/main.py`, `tests/factories.py`, `tests/unit/test_redirect_service.py`, `tests/integration/test_redirect.py`, `tests/integration/test_redis_cache.py`
 
 **Changes, in build order:**
 
@@ -377,7 +393,7 @@ Create
 
 **Scope:** Publish one event per redirect, and count clicks with a batching worker. This replaces the heartbeat task of the workers from Slice 1. Each worker thread has its own Kafka consumer in one consumer group, so the topic needs at least `NUM_WORKERS` partitions.
 
-**Files touched:** `requirements.txt`, `docker-compose.yml`, `app/config.py`, `app/domain/click_event.py`, `app/clients/event_publisher.py`, `app/services/redirect_service.py`, `app/workers/click_aggregator.py`, `app/workers/click_worker.py`, `app/main.py`, `tests/unit/test_event_publishing.py`, `tests/unit/test_click_aggregator.py`, `tests/unit/test_click_worker.py`, `tests/integration/test_click_tracking.py`
+**Files touched:** `requirements.txt`, `docker-compose.yml`, `app/config.py`, `app/domain/click_event.py`, `app/clients/event_publisher.py`, `app/services/redirect_service.py`, `app/workers/click_aggregator.py`, `app/workers/click_worker.py`, `app/main.py`, `tests/factories.py`, `tests/unit/test_event_publishing.py`, `tests/unit/test_click_aggregator.py`, `tests/unit/test_click_worker.py`, `tests/integration/test_click_tracking.py`
 
 **Changes, in build order:**
 
@@ -410,7 +426,7 @@ Publishing
 
 Worker
 - **T5.4** Repeated clicks in a batch become one increment with the summed delta.
-- **T5.5** A batch flushes at the size limit and at the time limit, using the injected clock.
+- **T5.5** A batch flushes at the size limit and at the time limit, using an injected `time.monotonic`.
 - **T5.6** Offsets are committed only after every increment succeeds.
 - **T5.7** A failed increment is retried without repeating the successful ones.
 - **T5.8** A crash before commit replays the batch.
@@ -418,7 +434,7 @@ Worker
 - **T5.11** The worker logs heartbeats while consuming and while idle.
 
 End to end
-- **T5.10** Create a link with a fake key client, redirect N times through Kafka and the worker, and read a count of N.
+- **T5.10** Create a link with a stub key client, redirect N times through Kafka and the worker, and read a count of N.
 
 ---
 
