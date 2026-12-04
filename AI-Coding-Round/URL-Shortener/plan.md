@@ -60,7 +60,7 @@ CREATE INDEX IF NOT EXISTS idx_keys_unused ON keys (unique_key) WHERE used = FAL
 ```
 
 - A claim marks 500 rows as used in one statement with `FOR UPDATE SKIP LOCKED`.
-- A cleanup job deletes used rows. A deleted key can be generated again, and `IF NOT EXISTS` on `urls_by_code` rejects it.
+- Used rows are kept, so a key that was handed out is never generated again. `IF NOT EXISTS` on `urls_by_code` still rejects a reused code.
 
 ## Layout
 
@@ -87,13 +87,14 @@ url_generation_service/
 key_service/
   requirements.txt  pytest.ini  docker-compose.yml  .gitignore
   app/
-    main.py  config.py
+    main.py  config.py  errors.py
     api/            handlers, response schemas, error mapping
     services/       key buffer: batch claiming and hand-out
-    domain/         key entity and generation, errors
+    domain/         key entity and generation
     repositories/   interface, Postgres implementation
-    jobs/           schema setup, key population, cleanup
+    jobs/           schema setup, key population
   db/schema.sql
+  scripts/          cron control for key population
   tests/
     factories.py
     unit/
@@ -201,7 +202,7 @@ key_service/
 
 1. Entity: `Key`.
 2. Schema file and setup script, safe to run twice.
-3. Key repository, an interface and a Postgres implementation: add keys with `ON CONFLICT DO NOTHING`, claim a batch with `FOR UPDATE SKIP LOCKED`, delete used keys.
+3. Key repository, an interface and a Postgres implementation: add keys with `ON CONFLICT DO NOTHING`, claim a batch with `FOR UPDATE SKIP LOCKED`.
    - The claim picks rows in a materialized CTE, so one claim never updates more rows than the batch size.
 4. Integration tests create and use a separate `key_service_test` database.
 
@@ -215,7 +216,6 @@ key_service/
 - **T2.10** Adding a key twice stores it once, and does not reset a used key.
 - **T2.11** A claim returns at most the batch size, a claimed key is not returned again, and an empty pool returns an empty batch.
 - **T2.12** A claim marks its rows as used and keeps them.
-- **T2.13** Cleanup deletes used keys only.
 
 ### `url_generation_service`
 
@@ -272,16 +272,17 @@ Unconfirmed writes
 
 ### `key_service`
 
-**Files touched:** `app/jobs/populate_keys.py`, `app/jobs/cleanup_keys.py`, `app/domain/key.py`, `app/domain/errors.py`, `app/services/key_buffer.py`, `app/api/keys.py`, `app/api/schemas.py`, `app/api/errors.py`, `app/main.py`, `tests/factories.py`, `tests/unit/test_key_generation.py`, `tests/unit/test_key_buffer.py`, `tests/integration/test_key_api.py`
+**Files touched:** `app/errors.py`, `app/jobs/populate_keys.py`, `app/domain/key.py`, `app/repositories/interfaces.py`, `app/repositories/postgres_key_repository.py`, `app/services/key_buffer.py`, `app/api/keys.py`, `app/api/schemas.py`, `app/api/errors.py`, `app/main.py`, `scripts/populate_keys_cron.sh`, `tests/factories.py`, `tests/unit/test_key_generation.py`, `tests/unit/test_key_buffer.py`, `tests/unit/test_populate_keys_cron.py`, `tests/integration/test_key_api.py`, `tests/integration/test_key_repository.py`
 
 **Changes, in build order:**
 
-1. Population job: generates 10,000 random 7 character base62 keys per run with `secrets`, and inserts them with `ON CONFLICT DO NOTHING`. Scheduling is left to cron.
-2. Cleanup job: deletes used keys. Scheduling is left to cron.
+1. Population job: adds exactly 100 new random 7 character base62 keys per run (`--count` changes this), generated with `secrets`. A key that already exists is replaced by a new one.
+2. Cron script: `start [count]` runs the job once, then installs a crontab entry that runs it every minute. `status` shows the entry and recent log lines. `stop` removes it. Other crontab entries are left alone. There is no cleanup job.
 3. Key hand-out, in `KeyBuffer`:
-   - Claims 500 keys at a time in one transaction, marking them as used.
+   - Claims up to 500 keys at a time in one transaction, marking them as used.
    - Holds the batch in memory and hands out each key once, under a lock.
-   - Claims a new batch when the current one runs low.
+   - Claims a new batch when 50 or fewer keys are left.
+   - After a failed claim, waits 5 seconds before trying again. A claim waits at most 1 second for a connection.
 4. `POST /key` returns 200 with `uniqueKey`, or 503 in the error shape when no key is available.
 
 **Verify:**
@@ -289,7 +290,7 @@ Unconfirmed writes
 - `uvicorn app.main:create_app --factory --port 8001`
 - `curl -i -X POST localhost:8001/key` returns 200 with a 7 character key.
 - `docker compose exec postgres psql -U postgres -d key_service -c 'SELECT used, count(*) FROM keys GROUP BY used'` shows claimed keys as used.
-- `python -m app.jobs.cleanup_keys` removes the used rows.
+- `./scripts/populate_keys_cron.sh start`, wait two minutes and count again, then `./scripts/populate_keys_cron.sh stop`. On macOS, `/usr/sbin/cron` may need Full Disk Access to run a job in a protected folder such as Desktop.
 - `pytest`
 
 **Tests** (concurrency test first):
@@ -299,21 +300,25 @@ Unconfirmed writes
 - **T3.4** An empty pool returns 503.
 - **T3.5** `POST /key` returns 200 with a key.
 - **T3.17** With the database unavailable, held keys are still served, then 503.
+- **T3.19** A population run adds exactly the requested number of new keys, 100 by default.
+- **T3.20** The cron script installs, replaces and removes only its own entry, and never overwrites a crontab it cannot read.
+- **T3.21** A claim without a database raises `KeyStoreUnavailable`.
+- **T3.22** Other errors use the error shape, and an unexpected error does not leak its message.
 
 ### `url_generation_service`
 
-**Files touched:** `requirements.txt`, `app/config.py`, `app/clients/key_client.py`, `app/domain/validation.py`, `app/errors.py`, `app/api/errors.py`, `app/api/schemas.py`, `app/api/urls.py`, `app/services/url_service.py`, `app/main.py`, `tests/factories.py`, `tests/unit/test_url_validation.py`, `tests/unit/test_url_service.py`, `tests/unit/test_key_client.py`, `tests/integration/test_create_url.py`
+**Files touched:** `requirements.txt`, `app/config.py`, `app/clients/key_client.py`, `app/domain/validation.py`, `app/errors.py`, `app/api/errors.py`, `app/api/schemas.py`, `app/api/urls.py`, `app/services/url_service.py`, `app/main.py`, `tests/factories.py`, `tests/unit/test_url_validation.py`, `tests/unit/test_url_service.py`, `tests/unit/test_key_client.py`, `tests/unit/test_config.py`, `tests/conftest.py`, `tests/integration/test_create_url.py`, `tests/integration/test_health.py`
 
 **Changes, in build order:**
 
-1. Key client: calls `POST /key` at a configured URL, with a timeout.
-2. Validation (tests first): `http` or `https` only, host required, maximum 2048 characters, not the service's own domain.
+1. Key client: calls `POST /key` at `KEY_SERVICE_URL`, with a timeout of `KEY_SERVICE_TIMEOUT_SECONDS` (default 2).
+2. Validation (tests first): `http` or `https` only, host required, maximum 2048 characters, no spaces, backslashes or control characters, not the host of `BASE_URL`.
 3. Errors: one error shape. Framework validation errors return 400. Unexpected errors return 500.
 4. Create endpoint:
    - Reads `X-User-Id` and `longUrl`. Unknown fields are rejected.
    - Gets a key, generates `externalId`, inserts with `IF NOT EXISTS`.
    - `createdAt` is `datetime.now(timezone.utc)` truncated to milliseconds, so the response matches the stored row.
-   - Code already exists: get another key, up to 3 retries, then 503.
+   - Code already exists (the insert is not applied): leave the row unchanged, discard the key and return 503. There is no retry.
    - Any other insert failure, including a timeout: discard the key and return 503.
    - Key service timeout or error: 503.
    - Returns 201 with `userId`, `longUrl`, `shortUrl`, `createdAt`.
@@ -338,12 +343,13 @@ Validation
 Create
 - **T3.9** A valid request returns 201 with the expected fields and stores the row.
 - **T3.10** The same long URL twice gives two different codes.
-- **T3.11** An existing code is retried with a new key, and the original row is unchanged.
-- **T3.12** Three failed retries return 503.
+- **T3.11** An existing code returns 503 without a retry, and the original row is unchanged.
 - **T3.13** A database error or timeout returns 503.
 - **T3.14** A key service failure returns 503 and stores nothing.
 - **T3.15** A bad body, unknown field or bad `X-User-Id` returns 400 in the error shape.
 - **T3.16** An unexpected error returns 500 without leaking its message.
+- **T3.23** An unknown path or method uses the error shape.
+- **T3.24** Key service and base URL settings load, and invalid values fail at startup.
 
 ---
 

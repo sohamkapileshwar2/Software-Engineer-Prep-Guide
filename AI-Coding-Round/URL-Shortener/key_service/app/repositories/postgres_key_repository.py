@@ -1,6 +1,12 @@
 from collections.abc import Sequence
 
+import psycopg
 from psycopg_pool import ConnectionPool
+
+from app.errors import KeyStoreUnavailable
+
+# Requests wait on a claim, so give up on a connection well before callers do.
+CLAIM_CONNECTION_TIMEOUT_SECONDS = 1.0
 
 ADD_KEYS = """
 INSERT INTO keys (unique_key)
@@ -25,8 +31,6 @@ WHERE keys.unique_key = picked.unique_key
 RETURNING keys.unique_key
 """
 
-DELETE_USED = "DELETE FROM keys WHERE used = TRUE"
-
 
 class PostgresKeyRepository:
     """Each method runs in its own transaction, committed when it returns."""
@@ -39,10 +43,10 @@ class PostgresKeyRepository:
             return connection.execute(ADD_KEYS, (list(keys),)).rowcount
 
     def claim_batch(self, size: int) -> list[str]:
-        with self._pool.connection() as connection:
-            rows = connection.execute(CLAIM_BATCH, (size,)).fetchall()
+        try:
+            with self._pool.connection(timeout=CLAIM_CONNECTION_TIMEOUT_SECONDS) as connection:
+                rows = connection.execute(CLAIM_BATCH, (size,)).fetchall()
+        # Covers lost connections, and the pool timing out or being closed.
+        except psycopg.OperationalError as error:
+            raise KeyStoreUnavailable from error
         return [unique_key for (unique_key,) in rows]
-
-    def delete_used(self) -> int:
-        with self._pool.connection() as connection:
-            return connection.execute(DELETE_USED).rowcount

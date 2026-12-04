@@ -8,9 +8,8 @@ class KeyRepository(Protocol):
         ...
 
     def claim_batch(self, size: int) -> list[str]:
-        """Mark up to `size` unused keys as used and return them."""
-        ...
+        """Mark up to `size` unused keys as used and return them.
 
-    def delete_used(self) -> int:
-        """Delete the used keys, and return how many were deleted."""
+        Raises KeyStoreUnavailable when the store cannot be reached.
+        """
         ...

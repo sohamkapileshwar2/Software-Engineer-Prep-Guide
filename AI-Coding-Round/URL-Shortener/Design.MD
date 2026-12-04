@@ -201,7 +201,7 @@ Storage drives the shard count. At year 1 each shard handles only about 250 writ
 
 # Key Generation
 
-- The CRON job generates random keys with a cryptographically secure random source, so codes are hard to guess.
+- The CRON job runs every minute and adds random keys (100 by default), generated with a cryptographically secure random source, so codes are hard to guess.
 - It inserts them with `ON CONFLICT DO NOTHING`, so duplicates are skipped.
 - The key generation service claims 500 keys at a time and holds them in memory. It claims a new batch when the current one runs low.
 - The URL service makes one call per key. The service hands out each key from the batch only once.
@@ -229,7 +229,7 @@ A partial index keeps the query fast:
 CREATE INDEX idx_keys_unused ON keys (unique_key) WHERE used = FALSE;
 ```
 
-A cleanup job deletes used rows so the table does not keep growing. A deleted key can then be generated again. The UNIQUE constraint on `shortCode` rejects it, and the URL service asks for another key.
+Used rows are kept, so a key that was handed out is never generated again. The table grows with the number of links.
 
 # Caching
 
@@ -302,7 +302,7 @@ Workers use at-least-once delivery. A crash before the offset commit replays the
 |---|---|
 | Key generation service down | Create returns 503. Redirects are not affected |
 | Insert fails after a key is claimed | The key is discarded and create returns 503 |
-| Insert rejected because the code already exists | The URL service gets another key and retries, up to 3 times |
+| Insert rejected because the code already exists | The existing row is left unchanged, the key is discarded and create returns 503. This happens only if the key service hands out a stored code, for example after its database is restored |
 | Redis down | Lookups go to Postgres up to the fallback limit, then return 503 |
 | Kafka down | Redirects work. Events are buffered, then dropped when the buffer is full |
 | Shard primary down | Creates for that shard return 503 until a replica is promoted. Redirects continue from a replica |

@@ -1,5 +1,6 @@
 import os
 from collections.abc import Iterator
+from dataclasses import replace
 
 import pytest
 from cassandra.cluster import Session
@@ -14,6 +15,12 @@ TEST_KEYSPACE = "url_shortener_test"
 @pytest.fixture
 def api_settings() -> ApiSettings:
     return load_api_settings({"SNOWFLAKE_NODE_ID": "1", **os.environ})
+
+
+@pytest.fixture
+def app_settings(api_settings: ApiSettings, cassandra_session: Session) -> ApiSettings:
+    """Settings for running the app against the test keyspace."""
+    return replace(api_settings, cassandra_keyspace=TEST_KEYSPACE)
 
 
 @pytest.fixture(scope="session")

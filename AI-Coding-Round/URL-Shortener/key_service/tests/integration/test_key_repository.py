@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from app.domain.key import Key
+from app.errors import KeyStoreUnavailable
 from app.repositories.postgres_key_repository import PostgresKeyRepository
 
 
@@ -107,12 +108,8 @@ def test_t2_12_claim_marks_rows_as_used_and_keeps_them(repository, key_pool):
     assert {key.unique_key for key in stored if key.used} == set(claimed)
 
 
-def test_t2_13_cleanup_deletes_used_keys_only(repository, key_pool):
-    repository.add_keys(make_keys(3))
-    claimed = repository.claim_batch(2)
+def test_t3_21_claim_raises_key_store_unavailable_without_a_database(repository, key_pool):
+    key_pool.close()
 
-    assert repository.delete_used() == 2
-
-    remaining = stored_keys(key_pool)
-    assert [key.used for key in remaining] == [False]
-    assert remaining[0].unique_key not in claimed
+    with pytest.raises(KeyStoreUnavailable):
+        repository.claim_batch(1)

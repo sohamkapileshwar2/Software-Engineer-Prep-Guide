@@ -89,3 +89,34 @@ def test_t2_14_cassandra_settings_load_without_node_id():
 def test_t2_14_invalid_keyspace_name_is_rejected(keyspace):
     with pytest.raises(ConfigError, match="CASSANDRA_KEYSPACE"):
         load_cassandra_settings({"CASSANDRA_KEYSPACE": keyspace})
+
+
+def test_t3_24_key_service_settings_load_defaults_and_overrides():
+    defaults = load_api_settings({"SNOWFLAKE_NODE_ID": "1"})
+    overrides = load_api_settings(
+        {
+            "SNOWFLAKE_NODE_ID": "1",
+            "KEY_SERVICE_URL": "http://keys:9000",
+            "KEY_SERVICE_TIMEOUT_SECONDS": "0.5",
+            "BASE_URL": "https://sho.rt/",
+        }
+    )
+
+    assert defaults.key_service_url == "http://localhost:8001"
+    assert defaults.key_service_timeout_seconds == 2
+    assert overrides.key_service_url == "http://keys:9000"
+    assert overrides.key_service_timeout_seconds == 0.5
+    assert overrides.base_url == "https://sho.rt"
+
+
+@pytest.mark.parametrize("name", ["BASE_URL", "KEY_SERVICE_URL"])
+@pytest.mark.parametrize("value", ["", "localhost:8000", "ftp://host", "http://", "http://[bad"])
+def test_t3_24_invalid_service_urls_are_rejected(name, value):
+    with pytest.raises(ConfigError, match=name):
+        load_api_settings({"SNOWFLAKE_NODE_ID": "1", name: value})
+
+
+@pytest.mark.parametrize("timeout", ["0", "-1", "abc", "nan", "inf"])
+def test_t3_24_an_invalid_key_service_timeout_is_rejected(timeout):
+    with pytest.raises(ConfigError, match="KEY_SERVICE_TIMEOUT_SECONDS"):
+        load_api_settings({"SNOWFLAKE_NODE_ID": "1", "KEY_SERVICE_TIMEOUT_SECONDS": timeout})

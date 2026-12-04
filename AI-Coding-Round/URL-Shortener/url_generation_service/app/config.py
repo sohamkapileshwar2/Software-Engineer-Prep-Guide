@@ -9,9 +9,11 @@ import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 MAX_SNOWFLAKE_NODE_ID = 1023  # Snowflake IDs reserve 10 bits for the node ID.
 DEFAULT_HEARTBEAT_SECONDS = 5.0
+DEFAULT_KEY_SERVICE_TIMEOUT_SECONDS = 2.0
 # The keyspace name is written into schema statements, so only plain names pass.
 KEYSPACE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,47}")
 
@@ -34,6 +36,8 @@ class ApiSettings:
     cassandra_keyspace: str
     cassandra_replication_factor: int
     snowflake_node_id: int
+    key_service_url: str
+    key_service_timeout_seconds: float
 
 
 @dataclass(frozen=True)
@@ -45,11 +49,15 @@ class WorkerSettings:
 def load_api_settings(env: Mapping[str, str] = os.environ) -> ApiSettings:
     cassandra = load_cassandra_settings(env)
     return ApiSettings(
-        base_url=env.get("BASE_URL", "http://localhost:8000"),
+        base_url=_http_url(env, "BASE_URL", "http://localhost:8000"),
         cassandra_hosts=cassandra.cassandra_hosts,
         cassandra_keyspace=cassandra.cassandra_keyspace,
         cassandra_replication_factor=cassandra.cassandra_replication_factor,
         snowflake_node_id=_snowflake_node_id(env),
+        key_service_url=_http_url(env, "KEY_SERVICE_URL", "http://localhost:8001"),
+        key_service_timeout_seconds=_positive_seconds(
+            env, "KEY_SERVICE_TIMEOUT_SECONDS", DEFAULT_KEY_SERVICE_TIMEOUT_SECONDS
+        ),
     )
 
 
@@ -64,7 +72,9 @@ def load_cassandra_settings(env: Mapping[str, str] = os.environ) -> CassandraSet
 
 def load_worker_settings(env: Mapping[str, str] = os.environ) -> WorkerSettings:
     return WorkerSettings(
-        heartbeat_seconds=_heartbeat_seconds(env),
+        heartbeat_seconds=_positive_seconds(
+            env, "WORKER_HEARTBEAT_SECONDS", DEFAULT_HEARTBEAT_SECONDS
+        ),
         num_workers=_num_workers(env),
     )
 
@@ -94,14 +104,26 @@ def _snowflake_node_id(env: Mapping[str, str]) -> int:
     return value
 
 
-def _heartbeat_seconds(env: Mapping[str, str]) -> float:
-    raw = env.get("WORKER_HEARTBEAT_SECONDS", str(DEFAULT_HEARTBEAT_SECONDS))
+def _positive_seconds(env: Mapping[str, str], name: str, default: float) -> float:
     try:
-        value = float(raw)
+        value = float(env.get(name, str(default)))
     except ValueError:
         value = math.nan
     if not math.isfinite(value) or value <= 0:
-        raise ConfigError("WORKER_HEARTBEAT_SECONDS must be a number greater than 0")
+        raise ConfigError(f"{name} must be a number greater than 0")
+    return value
+
+
+def _http_url(env: Mapping[str, str], name: str, default: str) -> str:
+    value = env.get(name, default).rstrip("/")
+    try:
+        parts = urlsplit(value)
+        parts.port  # Raises for an invalid port.
+        valid = parts.scheme in ("http", "https") and bool(parts.hostname)
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ConfigError(f"{name} must be an http or https URL with a host")
     return value
 
 
