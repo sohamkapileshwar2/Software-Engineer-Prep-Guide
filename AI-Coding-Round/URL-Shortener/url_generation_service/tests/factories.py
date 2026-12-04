@@ -1,5 +1,6 @@
 """Stubs and builders for unit tests."""
 
+import threading
 from collections.abc import Sequence
 from datetime import datetime, timezone
 
@@ -97,13 +98,49 @@ class FailingCache:
         pass
 
 
+class StubPublisher:
+    """Records published URL IDs. With an error, every publish raises it."""
+
+    def __init__(self, error: Exception | None = None) -> None:
+        self.published: list[int] = []
+        self.error = error
+
+    def publish_click(self, url_id: int) -> None:
+        if self.error:
+            raise self.error
+        self.published.append(url_id)
+
+
 def make_redirect_service(
     repository: StubUrlRepository | None = None,
     cache: StubCache | None = None,
     max_concurrent_lookups: int = 10,
+    publisher: StubPublisher | None = None,
 ) -> RedirectService:
     return RedirectService(
         repository or StubUrlRepository(),
         cache if cache is not None else StubCache(),
+        publisher if publisher is not None else StubPublisher(),
         max_concurrent_lookups,
     )
+
+
+class StubClickRepository:
+    """Adds up clicks. `failures` maps a URL ID to how many calls fail before one works."""
+
+    def __init__(self, failures: dict[int, int] | None = None) -> None:
+        self.counts: dict[int, int] = {}
+        self.calls: list[tuple[int, int]] = []
+        self.failures = dict(failures or {})
+        self._lock = threading.Lock()
+
+    def add_clicks(self, url_id: int, delta: int) -> None:
+        with self._lock:
+            self.calls.append((url_id, delta))
+            if self.failures.get(url_id, 0) > 0:
+                self.failures[url_id] -= 1
+                raise RuntimeError("increment failed")
+            self.counts[url_id] = self.counts.get(url_id, 0) + delta
+
+    def get_click_count(self, url_id: int) -> int:
+        return self.counts.get(url_id, 0)

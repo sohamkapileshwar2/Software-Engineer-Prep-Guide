@@ -5,11 +5,13 @@ from urllib.parse import urlsplit
 import httpx2
 import redis
 from cassandra.cluster import Session
+from confluent_kafka import Producer
 from fastapi import FastAPI
 
 from app.api import health, redirect, urls
 from app.api.errors import register_error_handlers
 from app.clients.cache import RedisUrlCache, UrlCache
+from app.clients.event_publisher import EventPublisher, KafkaEventPublisher
 from app.clients.key_client import HttpKeyClient, KeyClient
 from app.config import ApiSettings, load_api_settings
 from app.id_generator import SnowflakeIdGenerator
@@ -24,6 +26,7 @@ def create_app(
     connect: Callable[[Sequence[str]], Session] = open_session,
     key_client: KeyClient | None = None,
     cache: UrlCache | None = None,
+    publisher: EventPublisher | None = None,
 ) -> FastAPI:
     settings = settings or load_api_settings()
 
@@ -36,6 +39,19 @@ def create_app(
             socket_connect_timeout=settings.redis_timeout_seconds,
             socket_timeout=settings.redis_timeout_seconds,
         )
+        kafka_publisher = None
+        if publisher is None:
+            # Connects in the background, so a Kafka outage never blocks startup.
+            kafka_publisher = KafkaEventPublisher(
+                Producer(
+                    {
+                        "bootstrap.servers": settings.kafka_bootstrap_servers,
+                        "queue.buffering.max.messages": settings.publisher_buffer_messages,
+                        "message.timeout.ms": 10_000,
+                    }
+                ),
+                settings.click_topic,
+            )
         try:
             # Fails at startup if the schema has not been applied.
             session.set_keyspace(settings.cassandra_keyspace)
@@ -48,6 +64,7 @@ def create_app(
                 app.state.redirect_service = RedirectService(
                     repository=repository,
                     cache=cache or RedisUrlCache(redis_client, settings.cache_ttl_seconds),
+                    publisher=publisher or kafka_publisher,
                     max_concurrent_lookups=settings.max_concurrent_db_lookups,
                 )
                 app.state.url_service = UrlService(
@@ -58,6 +75,8 @@ def create_app(
                 )
                 yield
         finally:
+            if kafka_publisher:
+                kafka_publisher.close()
             redis_client.close()
             close_session(session)
 

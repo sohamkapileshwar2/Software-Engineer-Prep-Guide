@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from app.domain.url import Url
 from app.main import create_app
 from app.repositories.cassandra_url_repository import CassandraUrlRepository
-from tests.factories import FailingCache, StubCache, make_url
+from tests.factories import FailingCache, StubCache, StubPublisher, make_url
 
 LONG_URL = "https://excalidraw.com/some/path?x=1"
 
@@ -22,7 +22,11 @@ def make_client(app_settings):
     clients = []
 
     def make(cache=None, settings=None) -> TestClient:
-        app = create_app(settings or app_settings, cache=cache if cache is not None else StubCache())
+        app = create_app(
+            settings or app_settings,
+            cache=cache if cache is not None else StubCache(),
+            publisher=StubPublisher(),
+        )
         client = TestClient(app, follow_redirects=False)
         client.__enter__()
         clients.append(client)

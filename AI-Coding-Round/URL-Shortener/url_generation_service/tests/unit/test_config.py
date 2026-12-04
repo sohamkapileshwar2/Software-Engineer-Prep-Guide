@@ -159,3 +159,49 @@ def test_t4_settings_load_defaults_and_overrides():
 def test_t4_invalid_settings_are_rejected(name, value):
     with pytest.raises(ConfigError, match=name):
         load_api_settings({"SNOWFLAKE_NODE_ID": "1", name: value})
+
+
+def test_t5_settings_load_defaults_and_overrides():
+    api = load_api_settings({"SNOWFLAKE_NODE_ID": "1"})
+    assert api.kafka_bootstrap_servers == "localhost:9092"
+    assert api.click_topic == "click-events"
+    assert api.publisher_buffer_messages == 100_000
+
+    worker = load_worker_settings({})
+    assert worker.kafka_bootstrap_servers == "localhost:9092"
+    assert worker.click_topic == "click-events"
+    assert worker.consumer_group == "click-workers"
+    assert worker.batch_max_messages == 50_000
+    assert worker.batch_flush_seconds == 5
+
+    custom = load_worker_settings(
+        {
+            "KAFKA_BOOTSTRAP_SERVERS": "k1:9092,k2:9092",
+            "CLICK_TOPIC": "clicks.v2",
+            "CLICK_CONSUMER_GROUP": "g",
+            "BATCH_MAX_MESSAGES": "10",
+            "BATCH_FLUSH_SECONDS": "0.5",
+        }
+    )
+    assert (custom.kafka_bootstrap_servers, custom.click_topic, custom.consumer_group) == ("k1:9092,k2:9092", "clicks.v2", "g")
+    assert (custom.batch_max_messages, custom.batch_flush_seconds) == (10, 0.5)
+
+
+@pytest.mark.parametrize(
+    "name, value",
+    [
+        ("KAFKA_BOOTSTRAP_SERVERS", " "),
+        ("CLICK_TOPIC", "bad topic"),
+        ("CLICK_TOPIC", ""),
+        ("BATCH_MAX_MESSAGES", "0"),
+        ("BATCH_FLUSH_SECONDS", "0"),
+    ],
+)
+def test_t5_invalid_worker_settings_are_rejected(name, value):
+    with pytest.raises(ConfigError, match=name):
+        load_worker_settings({name: value})
+
+
+def test_t5_invalid_publisher_buffer_is_rejected():
+    with pytest.raises(ConfigError, match="KAFKA_BUFFER_MAX_MESSAGES"):
+        load_api_settings({"SNOWFLAKE_NODE_ID": "1", "KAFKA_BUFFER_MAX_MESSAGES": "0"})
