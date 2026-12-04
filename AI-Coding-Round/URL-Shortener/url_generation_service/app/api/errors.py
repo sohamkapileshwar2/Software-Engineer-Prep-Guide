@@ -14,6 +14,7 @@ from app.errors import (
     KeyServiceError,
     RedirectUnavailable,
     ShortCodeUnavailable,
+    UrlListUnavailable,
     UrlNotFound,
     UrlStoreUnavailable,
 )
@@ -64,6 +65,11 @@ def register_error_handlers(app: FastAPI) -> None:
         return error_response(
             503, "SERVICE_UNAVAILABLE", "Could not look up the URL. Try again later"
         )
+
+    @app.exception_handler(UrlListUnavailable)
+    def url_list_unavailable(request: Request, error: UrlListUnavailable) -> JSONResponse:
+        logger.error("Could not list URLs", exc_info=error)
+        return error_response(503, "SERVICE_UNAVAILABLE", "Could not list the URLs. Try again later")
 
     # Raised by the framework, for example for an unknown path or method.
     @app.exception_handler(HTTPException)

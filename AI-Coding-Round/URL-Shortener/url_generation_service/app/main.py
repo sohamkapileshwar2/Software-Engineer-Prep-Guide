@@ -8,7 +8,7 @@ from cassandra.cluster import Session
 from confluent_kafka import Producer
 from fastapi import FastAPI
 
-from app.api import health, redirect, urls
+from app.api import health, redirect, ui, urls
 from app.api.errors import register_error_handlers
 from app.clients.cache import RedisUrlCache, UrlCache
 from app.clients.event_publisher import EventPublisher, KafkaEventPublisher
@@ -84,6 +84,7 @@ def create_app(
     app.state.base_url = settings.base_url
     app.include_router(health.router)
     app.include_router(urls.router)
+    app.include_router(ui.router)
     # Last, so fixed paths such as /api/health are matched first.
     app.include_router(redirect.router)
     register_error_handlers(app)

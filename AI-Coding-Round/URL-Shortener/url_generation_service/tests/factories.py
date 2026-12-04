@@ -47,6 +47,11 @@ class StubUrlRepository:
             raise self.error
         return self.urls.get(short_code)
 
+    def list_urls(self, limit: int) -> list[Url]:
+        if self.error:
+            raise self.error
+        return list(self.urls.values())[:limit]
+
 
 class StubIdGenerator:
     def __init__(self) -> None:

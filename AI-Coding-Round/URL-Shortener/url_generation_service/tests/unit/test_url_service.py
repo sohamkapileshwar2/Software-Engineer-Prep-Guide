@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timezone
 
 import pytest
@@ -7,10 +8,11 @@ from app.errors import (
     InvalidLongUrl,
     KeyServiceError,
     ShortCodeUnavailable,
+    UrlListUnavailable,
     UrlStoreUnavailable,
     WriteOutcomeUnknown,
 )
-from tests.factories import StubUrlRepository, make_url_service
+from tests.factories import StubUrlRepository, make_url, make_url_service
 
 LONG_URL = "https://example.com/page"
 
@@ -87,3 +89,19 @@ def test_t3_14_a_key_service_failure_stores_nothing():
         service.create(123, LONG_URL)
 
     assert repository.insert_count == 0
+
+
+def test_t6_1_urls_are_listed_newest_first():
+    older, newer = make_url("aaaaaaa"), make_url("bbbbbbb")
+    older = replace(older, created_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
+    newer = replace(newer, created_at=datetime(2026, 2, 1, tzinfo=timezone.utc))
+    service, _, _ = make_url_service(repository=StubUrlRepository([older, newer]))
+
+    assert [url.short_code for url in service.list_urls()] == ["bbbbbbb", "aaaaaaa"]
+
+
+def test_t6_1_a_listing_failure_raises_unavailable():
+    service, _, _ = make_url_service(repository=StubUrlRepository(error=RuntimeError("down")))
+
+    with pytest.raises(UrlListUnavailable):
+        service.list_urls()

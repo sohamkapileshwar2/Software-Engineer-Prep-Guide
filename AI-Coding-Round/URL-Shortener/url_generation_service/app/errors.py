@@ -28,3 +28,7 @@ class UrlNotFound(Exception):
 
 class RedirectUnavailable(Exception):
     """The long URL could not be looked up. Retrying later may work."""
+
+
+class UrlListUnavailable(Exception):
+    """The list of URLs could not be read."""

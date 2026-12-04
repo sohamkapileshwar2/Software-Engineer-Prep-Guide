@@ -4,11 +4,13 @@ from datetime import datetime, timezone
 from app.clients.key_client import KeyClient
 from app.domain.url import Url
 from app.domain.validation import validate_long_url
-from app.errors import ShortCodeUnavailable, UrlStoreUnavailable
+from app.errors import ShortCodeUnavailable, UrlListUnavailable, UrlStoreUnavailable
 from app.id_generator import IdGenerator
 from app.repositories.interfaces import UrlRepository
 
 logger = logging.getLogger(__name__)
+
+MAX_LISTED_URLS = 500
 
 
 class UrlService:
@@ -42,6 +44,14 @@ class UrlService:
             logger.warning("Short code %s is already in use", url.short_code)
             raise ShortCodeUnavailable(url.short_code)
         return url
+
+    def list_urls(self) -> list[Url]:
+        """Newest first. Past MAX_LISTED_URLS rows, which rows are listed is not defined."""
+        try:
+            urls = self._repository.list_urls(MAX_LISTED_URLS)
+        except Exception as error:
+            raise UrlListUnavailable() from error
+        return sorted(urls, key=lambda url: url.created_at, reverse=True)
 
     def _insert(self, url: Url) -> bool:
         try:

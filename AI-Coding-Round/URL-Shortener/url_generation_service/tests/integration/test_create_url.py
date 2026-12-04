@@ -167,3 +167,38 @@ def test_t3_16_an_unexpected_error_returns_500_without_its_message(make_client):
 )
 def test_t3_23_other_errors_use_the_error_shape(make_client, method, path, status, code):
     assert_error(make_client().request(method, path), status, code)
+
+
+def test_t6_3_the_list_returns_created_urls_newest_first(make_client):
+    first, second = new_code(), new_code()
+    client = make_client(first, second)
+    create(client, {"longUrl": "https://first.example"})
+    create(client, {"longUrl": "https://second.example"})
+
+    response = client.get("/api/urls")
+
+    assert response.status_code == 200
+    urls = response.json()["urls"]
+    assert urls[0].keys() == {"longUrl", "shortUrl", "createdAt"}
+    short_urls = [url["shortUrl"] for url in urls]
+    assert short_urls.index(f"http://localhost:8000/{second}") < short_urls.index(
+        f"http://localhost:8000/{first}"
+    )
+    assert {"longUrl": "https://first.example", "shortUrl": f"http://localhost:8000/{first}"}.items() <= next(
+        url for url in urls if url["shortUrl"].endswith(first)
+    ).items()
+
+
+def test_t6_3_a_database_failure_on_the_list_returns_503(make_client):
+    client = make_client()
+    client.app.state.cassandra_session.shutdown()
+
+    assert_error(client.get("/api/urls"), 503, "SERVICE_UNAVAILABLE")
+
+
+def test_t6_4_the_home_page_is_served_as_html(make_client):
+    response = make_client().get("/")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert "URL Shortener" in response.text

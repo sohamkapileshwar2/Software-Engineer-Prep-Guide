@@ -13,6 +13,10 @@ class UrlRepository(Protocol):
 
     def find_by_code(self, short_code: str) -> Url | None: ...
 
+    def list_urls(self, limit: int) -> list[Url]:
+        """Return up to `limit` URLs in no particular order."""
+        ...
+
 
 class ClickRepository(Protocol):
     def add_clicks(self, url_id: int, delta: int) -> None: ...

@@ -62,7 +62,7 @@ def test_t4_2_an_unknown_code_returns_404_and_is_not_cached(make_client):
     assert cache.entries == {}
 
 
-@pytest.mark.parametrize("path", ["/abc123", "/abc12345", "/abc-123", "/abc123!", "/abc/1234", "/"])
+@pytest.mark.parametrize("path", ["/abc123", "/abc12345", "/abc-123", "/abc123!", "/abc/1234"])
 def test_t4_3_other_paths_return_404_in_the_error_shape(make_client, path):
     response = make_client().get(path)
 

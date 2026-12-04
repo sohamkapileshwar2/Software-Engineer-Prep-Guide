@@ -13,3 +13,13 @@ class CreateUrlResponse(BaseModel):
     longUrl: str
     shortUrl: str
     createdAt: str
+
+
+class UrlItem(BaseModel):
+    longUrl: str
+    shortUrl: str
+    createdAt: str
+
+
+class UrlListResponse(BaseModel):
+    urls: list[UrlItem]

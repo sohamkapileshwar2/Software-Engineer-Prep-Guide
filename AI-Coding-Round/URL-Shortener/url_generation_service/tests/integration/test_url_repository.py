@@ -74,3 +74,14 @@ def test_t2_7_find_returns_the_stored_fields(repository):
 
 def test_t2_7_find_returns_nothing_for_an_unknown_code(repository):
     assert repository.find_by_code(uuid.uuid4().hex[:7]) is None
+
+
+def test_t6_2_list_returns_stored_urls_and_honours_the_limit(repository):
+    urls = [make_url(external_id=n) for n in range(1, 4)]
+    for url in urls:
+        assert repository.insert_if_absent(url)
+
+    listed = repository.list_urls(10_000)
+
+    assert {url for url in urls} <= set(listed)
+    assert len(repository.list_urls(2)) == 2
