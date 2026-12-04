@@ -1,8 +1,11 @@
 """Stubs and builders for unit tests."""
 
 from collections.abc import Sequence
+from datetime import datetime, timezone
 
+from app.clients.cache import CachedUrl
 from app.domain.url import Url
+from app.services.redirect_service import RedirectService
 from app.services.url_service import UrlService
 
 OWN_HOST = "sho.rt"
@@ -39,6 +42,8 @@ class StubUrlRepository:
         return True
 
     def find_by_code(self, short_code: str) -> Url | None:
+        if self.error:
+            raise self.error
         return self.urls.get(short_code)
 
 
@@ -59,3 +64,46 @@ def make_url_service(
     key_client = StubKeyClient(keys)
     service = UrlService(repository, key_client, StubIdGenerator(), OWN_HOST)
     return service, repository, key_client
+
+
+def make_url(short_code: str = "abc1234", long_url: str = "https://excalidraw.com") -> Url:
+    return Url(
+        short_code=short_code,
+        external_id=42,
+        created_by=123,
+        created_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        long_url=long_url,
+    )
+
+
+class StubCache:
+    def __init__(self) -> None:
+        self.entries: dict[str, CachedUrl] = {}
+
+    def get(self, short_code: str) -> CachedUrl | None:
+        return self.entries.get(short_code)
+
+    def put(self, short_code: str, url: CachedUrl) -> None:
+        self.entries[short_code] = url
+
+
+class FailingCache:
+    """A cache that is down. Like the real one, it reports misses and drops writes."""
+
+    def get(self, short_code: str) -> CachedUrl | None:
+        return None
+
+    def put(self, short_code: str, url: CachedUrl) -> None:
+        pass
+
+
+def make_redirect_service(
+    repository: StubUrlRepository | None = None,
+    cache: StubCache | None = None,
+    max_concurrent_lookups: int = 10,
+) -> RedirectService:
+    return RedirectService(
+        repository or StubUrlRepository(),
+        cache if cache is not None else StubCache(),
+        max_concurrent_lookups,
+    )

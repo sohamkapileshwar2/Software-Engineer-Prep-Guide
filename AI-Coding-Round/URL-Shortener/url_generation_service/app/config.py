@@ -14,6 +14,9 @@ from urllib.parse import urlsplit
 MAX_SNOWFLAKE_NODE_ID = 1023  # Snowflake IDs reserve 10 bits for the node ID.
 DEFAULT_HEARTBEAT_SECONDS = 5.0
 DEFAULT_KEY_SERVICE_TIMEOUT_SECONDS = 2.0
+DEFAULT_REDIS_TIMEOUT_SECONDS = 0.2
+DEFAULT_MAX_CONCURRENT_DB_LOOKUPS = 50
+DEFAULT_CACHE_TTL_SECONDS = 300
 # The keyspace name is written into schema statements, so only plain names pass.
 KEYSPACE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,47}")
 
@@ -38,6 +41,10 @@ class ApiSettings:
     snowflake_node_id: int
     key_service_url: str
     key_service_timeout_seconds: float
+    redis_url: str
+    redis_timeout_seconds: float
+    cache_ttl_seconds: int
+    max_concurrent_db_lookups: int
 
 
 @dataclass(frozen=True)
@@ -58,6 +65,12 @@ def load_api_settings(env: Mapping[str, str] = os.environ) -> ApiSettings:
         key_service_timeout_seconds=_positive_seconds(
             env, "KEY_SERVICE_TIMEOUT_SECONDS", DEFAULT_KEY_SERVICE_TIMEOUT_SECONDS
         ),
+        redis_url=_redis_url(env),
+        redis_timeout_seconds=_positive_seconds(
+            env, "REDIS_TIMEOUT_SECONDS", DEFAULT_REDIS_TIMEOUT_SECONDS
+        ),
+        cache_ttl_seconds=_cache_ttl_seconds(env),
+        max_concurrent_db_lookups=_max_concurrent_db_lookups(env),
     )
 
 
@@ -124,6 +137,33 @@ def _http_url(env: Mapping[str, str], name: str, default: str) -> str:
         valid = False
     if not valid:
         raise ConfigError(f"{name} must be an http or https URL with a host")
+    return value
+
+
+def _redis_url(env: Mapping[str, str]) -> str:
+    value = env.get("REDIS_URL", "redis://localhost:6379/0")
+    try:
+        parts = urlsplit(value)
+        parts.port  # Raises for an invalid port.
+        valid = parts.scheme in ("redis", "rediss") and bool(parts.hostname)
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ConfigError("REDIS_URL must be a redis or rediss URL with a host")
+    return value
+
+
+def _cache_ttl_seconds(env: Mapping[str, str]) -> int:
+    value = _integer(env.get("REDIS_CACHE_TTL_SECONDS", str(DEFAULT_CACHE_TTL_SECONDS)))
+    if value is None or value < 1:
+        raise ConfigError("REDIS_CACHE_TTL_SECONDS must be a positive integer")
+    return value
+
+
+def _max_concurrent_db_lookups(env: Mapping[str, str]) -> int:
+    value = _integer(env.get("MAX_CONCURRENT_DB_LOOKUPS", str(DEFAULT_MAX_CONCURRENT_DB_LOOKUPS)))
+    if value is None or value < 1:
+        raise ConfigError("MAX_CONCURRENT_DB_LOOKUPS must be a positive integer")
     return value
 
 

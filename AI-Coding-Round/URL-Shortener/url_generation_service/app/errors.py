@@ -20,3 +20,11 @@ class UrlStoreUnavailable(Exception):
 
 class WriteOutcomeUnknown(Exception):
     """A write was not confirmed. It may or may not have been applied."""
+
+
+class UrlNotFound(Exception):
+    """No URL is stored for the short code."""
+
+
+class RedirectUnavailable(Exception):
+    """The long URL could not be looked up. Retrying later may work."""

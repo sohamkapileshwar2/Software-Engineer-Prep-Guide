@@ -120,3 +120,42 @@ def test_t3_24_invalid_service_urls_are_rejected(name, value):
 def test_t3_24_an_invalid_key_service_timeout_is_rejected(timeout):
     with pytest.raises(ConfigError, match="KEY_SERVICE_TIMEOUT_SECONDS"):
         load_api_settings({"SNOWFLAKE_NODE_ID": "1", "KEY_SERVICE_TIMEOUT_SECONDS": timeout})
+
+
+def test_t4_settings_load_defaults_and_overrides():
+    defaults = load_api_settings({"SNOWFLAKE_NODE_ID": "1"})
+    assert defaults.redis_url == "redis://localhost:6379/0"
+    assert defaults.redis_timeout_seconds == 0.2
+    assert defaults.cache_ttl_seconds == 300
+    assert defaults.max_concurrent_db_lookups == 50
+
+    custom = load_api_settings(
+        {
+            "SNOWFLAKE_NODE_ID": "1",
+            "REDIS_URL": "redis://cache:6380/1",
+            "REDIS_TIMEOUT_SECONDS": "0.5",
+            "REDIS_CACHE_TTL_SECONDS": "60",
+            "MAX_CONCURRENT_DB_LOOKUPS": "8",
+        }
+    )
+    assert custom.redis_url == "redis://cache:6380/1"
+    assert custom.redis_timeout_seconds == 0.5
+    assert custom.cache_ttl_seconds == 60
+    assert custom.max_concurrent_db_lookups == 8
+
+
+@pytest.mark.parametrize(
+    "name, value",
+    [
+        ("REDIS_URL", "http://cache"),
+        ("REDIS_URL", "redis://"),
+        ("REDIS_TIMEOUT_SECONDS", "0"),
+        ("REDIS_CACHE_TTL_SECONDS", "0"),
+        ("REDIS_CACHE_TTL_SECONDS", "soon"),
+        ("MAX_CONCURRENT_DB_LOOKUPS", "0"),
+        ("MAX_CONCURRENT_DB_LOOKUPS", "many"),
+    ],
+)
+def test_t4_invalid_settings_are_rejected(name, value):
+    with pytest.raises(ConfigError, match=name):
+        load_api_settings({"SNOWFLAKE_NODE_ID": "1", name: value})

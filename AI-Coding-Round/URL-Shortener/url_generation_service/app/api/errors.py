@@ -12,7 +12,9 @@ from app.errors import (
     InvalidLongUrl,
     InvalidRequest,
     KeyServiceError,
+    RedirectUnavailable,
     ShortCodeUnavailable,
+    UrlNotFound,
     UrlStoreUnavailable,
 )
 
@@ -50,6 +52,17 @@ def register_error_handlers(app: FastAPI) -> None:
         logger.error("Could not create a short URL", exc_info=error)
         return error_response(
             503, "SERVICE_UNAVAILABLE", "Could not create a short URL. Try again later"
+        )
+
+    @app.exception_handler(UrlNotFound)
+    def url_not_found(request: Request, error: UrlNotFound) -> JSONResponse:
+        return error_response(404, "NOT_FOUND", "No URL exists for this short code")
+
+    @app.exception_handler(RedirectUnavailable)
+    def redirect_unavailable(request: Request, error: RedirectUnavailable) -> JSONResponse:
+        logger.error("Could not look up a short code", exc_info=error)
+        return error_response(
+            503, "SERVICE_UNAVAILABLE", "Could not look up the URL. Try again later"
         )
 
     # Raised by the framework, for example for an unknown path or method.
