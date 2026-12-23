@@ -1,0 +1,3 @@
+Log: goes to console AND test_logs_multi.txt
+Timestamp: 289583.176757706
+    appenders: 2

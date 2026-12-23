@@ -1,0 +1,6 @@
+Log: written to file
+Timestamp: 289583.176015534
+    source: file_logger
+Log: error written to file
+Timestamp: 289583.176549014
+    code: 404

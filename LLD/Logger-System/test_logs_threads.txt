@@ -1,0 +1,30 @@
+Log: message from thread 0
+Timestamp: 289583.177231062
+    thread: 0
+Log: message from thread 1
+Timestamp: 289583.177403008
+    thread: 1
+Log: message from thread 2
+Timestamp: 289583.177596688
+    thread: 2
+Log: message from thread 3
+Timestamp: 289583.177725826
+    thread: 3
+Log: message from thread 4
+Timestamp: 289583.177929205
+    thread: 4
+Log: message from thread 5
+Timestamp: 289583.178041934
+    thread: 5
+Log: message from thread 6
+Timestamp: 289583.178156658
+    thread: 6
+Log: message from thread 7
+Timestamp: 289583.178251769
+    thread: 7
+Log: message from thread 8
+Timestamp: 289583.178405839
+    thread: 8
+Log: message from thread 9
+Timestamp: 289583.178604172
+    thread: 9
